@@ -32,7 +32,7 @@ pub fn FenwickTree(comptime T: type) type {
                 .data = try allocator.alloc(T, n),
                 .allocator = allocator,
             };
-            @memset(self.data, 0);
+            @memset(self.data, op.e());
             return self;
         }
 
@@ -58,7 +58,7 @@ pub fn FenwickTree(comptime T: type) type {
             assert(idx < self.n);
             var p = idx + 1;
             while (p <= self.n) {
-                self.data[p - 1] +%= val;
+                self.data[p - 1] = op.add(self.data[p - 1], val);
                 p += p & (~p +% 1);
             }
         }
@@ -78,19 +78,51 @@ pub fn FenwickTree(comptime T: type) type {
         /// - $O(\log n)$
         pub fn sum(self: *Self, l: usize, r: usize) T {
             assert(l <= r and r <= self.n);
-            return self.accum(r) -% self.accum(l);
+            return op.sub(self.accum(r), self.accum(l));
         }
 
         /// Internal helper, prefix sum of `[0, idx)`.
         fn accum(self: *Self, idx: usize) T {
             var r = idx;
-            var s: T = 0;
+            var s = op.e();
             while (r > 0) {
-                s +%= self.data[r - 1];
+                s = op.add(s, self.data[r - 1]);
                 r &= r - 1;
             }
             return s;
         }
+
+        const op = struct {
+            inline fn e() T {
+                return switch (@typeInfo(T)) {
+                    .int, .float, .comptime_int, .comptime_float => 0,
+                    else => if (comptime std.meta.hasFn(T, "init"))
+                        T.init(0)
+                    else
+                        @compileError("FenwickTree is not supported for " ++ @typeName(T)),
+                };
+            }
+
+            inline fn add(a: T, b: T) T {
+                return switch (@typeInfo(T)) {
+                    .int, .float, .comptime_int, .comptime_float => a +% b,
+                    else => if (comptime std.meta.hasFn(T, "add"))
+                        a.add(b)
+                    else
+                        @compileError("FenwickTree is not supported for " ++ @typeName(T)),
+                };
+            }
+
+            inline fn sub(a: T, b: T) T {
+                return switch (@typeInfo(T)) {
+                    .int, .float, .comptime_int, .comptime_float => a -% b,
+                    else => if (comptime std.meta.hasFn(T, "sub"))
+                        a.sub(b)
+                    else
+                        @compileError("FenwickTree is not supported for " ++ @typeName(T)),
+                };
+            }
+        };
     };
 }
 
@@ -111,4 +143,24 @@ test "FenwickTree works" {
     try std.testing.expectEqual(@as(i64, 18), bit.sum(0, 5));
     try std.testing.expectEqual(@as(i64, 12), bit.sum(1, 4));
     try std.testing.expectEqual(@as(i64, 6), bit.sum(2, 3));
+}
+
+test "FenwickTree with ModInt" {
+    const allocator = std.testing.allocator;
+    const Mint = @import("modint.zig").StaticModint(7);
+    var bit = try FenwickTree(Mint).init(allocator, 5);
+    defer bit.deinit();
+    // [1, 2, 3, 4, 5]
+    for (0..5) |i| {
+        bit.add(i, Mint.raw(i + 1));
+    }
+    try std.testing.expectEqual(1, bit.sum(0, 5).as(u32));
+    try std.testing.expectEqual(3, bit.sum(0, 4).as(u32));
+    try std.testing.expectEqual(5, bit.sum(1, 3).as(u32));
+
+    // [1, 2, 0, 4, 5]
+    bit.add(2, Mint.raw(4));
+    try std.testing.expectEqual(5, bit.sum(0, 5).as(u32));
+    try std.testing.expectEqual(6, bit.sum(1, 4).as(u32));
+    try std.testing.expectEqual(0, bit.sum(2, 3).as(u32));
 }
